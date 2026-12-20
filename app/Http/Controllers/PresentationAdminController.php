@@ -15,6 +15,33 @@ use Illuminate\Support\Facades\Storage;
 
 class PresentationAdminController extends Controller
 {
+    /**
+     * @var array<int, array{column: string, file: string, url: string, remove: string, prefix: string}>
+     */
+    private const AUDIO_SLOTS = [
+        [
+            'column' => 'bkgsong_file_url',
+            'file' => 'bkgsong_file',
+            'url' => 'bkgsong_file_url',
+            'remove' => 'remove_bkgsong',
+            'prefix' => 'bkgsong',
+        ],
+        [
+            'column' => 'sfx_participants_file_url',
+            'file' => 'sfx_participants_file',
+            'url' => 'sfx_participants_file_url',
+            'remove' => 'remove_sfx_participants',
+            'prefix' => 'sfx_part',
+        ],
+        [
+            'column' => 'sfx_giftees_file_url',
+            'file' => 'sfx_giftees_file',
+            'url' => 'sfx_giftees_file_url',
+            'remove' => 'remove_sfx_giftees',
+            'prefix' => 'sfx_giftee',
+        ],
+    ];
+
     public function index(Request $request, string $event_id): JsonResponse
     {
         $event = $this->findEvent($event_id);
@@ -89,25 +116,40 @@ class PresentationAdminController extends Controller
 
         $validated = $this->validatePresentationRequest($request, $event, false);
 
-        $initialAudioUrl = null;
-        if (! $request->hasFile('bkgsong_file') && isset($validated['bkgsong_file_url'])) {
-            $trimmed = trim((string) $validated['bkgsong_file_url']);
-            $initialAudioUrl = $trimmed !== '' ? Presentation::normalizeAudioUrl($trimmed) : null;
-        }
-
-        $presentation = Presentation::create([
+        $attributes = [
             'event_id' => $event->event_id,
             'reveal_order' => (int) $validated['reveal_order'],
             'reveal_mode' => (int) $validated['reveal_mode'],
             'reveal_type' => (int) ($validated['reveal_type'] ?? 0),
             'trans_duration_participants' => (int) $validated['trans_duration_participants'],
             'trans_duration_giftees' => (int) $validated['trans_duration_giftees'],
-            'bkgsong_file_url' => $initialAudioUrl,
-        ]);
+        ];
 
-        if ($request->hasFile('bkgsong_file')) {
-            $audioFile = $request->file('bkgsong_file');
-            $presentation->bkgsong_file_url = $this->storeAudioFile($event, $presentation, $audioFile);
+        foreach (self::AUDIO_SLOTS as $slot) {
+            $initialUrl = null;
+            if (! $request->hasFile($slot['file']) && isset($validated[$slot['url']])) {
+                $trimmed = trim((string) $validated[$slot['url']]);
+                $initialUrl = $trimmed !== '' ? Presentation::normalizeAudioUrl($trimmed) : null;
+            }
+            $attributes[$slot['column']] = $initialUrl;
+        }
+
+        $presentation = Presentation::create($attributes);
+
+        $uploadedAny = false;
+        foreach (self::AUDIO_SLOTS as $slot) {
+            if ($request->hasFile($slot['file'])) {
+                $presentation->{$slot['column']} = $this->storeAudioFile(
+                    $event,
+                    $presentation,
+                    $request->file($slot['file']),
+                    $slot['prefix'],
+                );
+                $uploadedAny = true;
+            }
+        }
+
+        if ($uploadedAny) {
             $presentation->save();
         }
 
@@ -144,21 +186,18 @@ class PresentationAdminController extends Controller
         $presentation->trans_duration_participants = (int) $validated['trans_duration_participants'];
         $presentation->trans_duration_giftees = (int) $validated['trans_duration_giftees'];
 
-        $oldAudioUrl = $presentation->bkgsong_file_url;
-
-        if ($request->hasFile('bkgsong_file')) {
-            EventStorage::deleteLocalEventFile($oldAudioUrl, EventStorage::AUDIO_EXTENSIONS);
-            $presentation->bkgsong_file_url = $this->storeAudioFile($event, $presentation, $request->file('bkgsong_file'));
-        } elseif ($request->boolean('remove_bkgsong')) {
-            EventStorage::deleteLocalEventFile($oldAudioUrl, EventStorage::AUDIO_EXTENSIONS);
-            $presentation->bkgsong_file_url = null;
-        } elseif ($request->exists('bkgsong_file_url')) {
-            $trimmed = trim((string) ($validated['bkgsong_file_url'] ?? ''));
-            $normalized = $trimmed !== '' ? Presentation::normalizeAudioUrl($trimmed) : null;
-            if ($normalized !== Presentation::normalizeAudioUrl($oldAudioUrl)) {
-                EventStorage::deleteLocalEventFile($oldAudioUrl, EventStorage::AUDIO_EXTENSIONS);
-            }
-            $presentation->bkgsong_file_url = $normalized;
+        foreach (self::AUDIO_SLOTS as $slot) {
+            $this->syncAudioField(
+                $request,
+                $event,
+                $presentation,
+                $validated,
+                $slot['column'],
+                $slot['file'],
+                $slot['url'],
+                $slot['remove'],
+                $slot['prefix'],
+            );
         }
 
         $presentation->save();
@@ -186,13 +225,67 @@ class PresentationAdminController extends Controller
             return response()->json(['message' => 'Presentation not found.'], 404);
         }
 
-        EventStorage::deleteLocalEventFile($presentation->bkgsong_file_url, EventStorage::AUDIO_EXTENSIONS);
+        foreach (self::AUDIO_SLOTS as $slot) {
+            EventStorage::deleteLocalEventFile($presentation->{$slot['column']}, EventStorage::AUDIO_EXTENSIONS);
+        }
+
         $presentation->delete();
 
         return response()->json([
             'message' => 'Presentation deleted.',
             'presentations' => $this->listPresentations($event),
         ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $validated
+     */
+    private function syncAudioField(
+        Request $request,
+        Event $event,
+        Presentation $presentation,
+        array $validated,
+        string $column,
+        string $fileField,
+        string $urlField,
+        string $removeField,
+        string $prefix,
+    ): void {
+        $oldAudioUrl = $presentation->{$column};
+
+        if ($request->hasFile($fileField)) {
+            EventStorage::deleteLocalEventFile($oldAudioUrl, EventStorage::AUDIO_EXTENSIONS);
+            $presentation->{$column} = $this->storeAudioFile($event, $presentation, $request->file($fileField), $prefix);
+        } elseif ($request->boolean($removeField)) {
+            EventStorage::deleteLocalEventFile($oldAudioUrl, EventStorage::AUDIO_EXTENSIONS);
+            $presentation->{$column} = null;
+        } elseif ($request->exists($urlField)) {
+            $trimmed = trim((string) ($validated[$urlField] ?? ''));
+            $normalized = $trimmed !== '' ? Presentation::normalizeAudioUrl($trimmed) : null;
+            if ($normalized !== Presentation::normalizeAudioUrl($oldAudioUrl)) {
+                EventStorage::deleteLocalEventFile($oldAudioUrl, EventStorage::AUDIO_EXTENSIONS);
+            }
+            $presentation->{$column} = $normalized;
+        }
+    }
+
+    private function audioUrlRule(Request $request, string $fileField): Closure
+    {
+        return function (string $attribute, mixed $value, Closure $fail) use ($request, $fileField): void {
+            if ($request->hasFile($fileField)) {
+                return;
+            }
+            $trimmed = trim((string) ($value ?? ''));
+            if ($trimmed === '') {
+                return;
+            }
+            $isHttpUrl = preg_match('#^https?://#i', $trimmed) === 1
+                && filter_var($trimmed, FILTER_VALIDATE_URL) !== false;
+            $isLocalEventAudio = EventStorage::extractLocalEventFilePath($trimmed, EventStorage::AUDIO_EXTENSIONS) !== null;
+            if (! $isHttpUrl && ! $isLocalEventAudio) {
+                $fail('The audio URL must be a valid http(s) URL or uploaded audio file path.');
+            }
+        };
     }
 
     /**
@@ -217,42 +310,33 @@ class PresentationAdminController extends Controller
             'trans_duration_participants' => ['required', 'integer', 'min:0', 'max:60000'],
             'trans_duration_giftees' => ['required', 'integer', 'min:0', 'max:60000'],
             'bkgsong_file' => ['nullable', 'file', 'mimes:mp3,ogg,wav,m4a,mpeg,mpga', 'max:20480'],
-            'bkgsong_file_url' => [
-                'nullable',
-                'string',
-                'max:500',
-                function (string $attribute, mixed $value, Closure $fail) use ($request): void {
-                    if ($request->hasFile('bkgsong_file')) {
-                        return;
-                    }
-                    $trimmed = trim((string) ($value ?? ''));
-                    if ($trimmed === '') {
-                        return;
-                    }
-                    $isHttpUrl = preg_match('#^https?://#i', $trimmed) === 1
-                        && filter_var($trimmed, FILTER_VALIDATE_URL) !== false;
-                    $isLocalEventAudio = EventStorage::extractLocalEventFilePath($trimmed, EventStorage::AUDIO_EXTENSIONS) !== null;
-                    if (! $isHttpUrl && ! $isLocalEventAudio) {
-                        $fail('The background song URL must be a valid http(s) URL or uploaded audio file path.');
-                    }
-                },
-            ],
+            'bkgsong_file_url' => ['nullable', 'string', 'max:500', $this->audioUrlRule($request, 'bkgsong_file')],
+            'sfx_participants_file' => ['nullable', 'file', 'mimes:mp3,ogg,wav,m4a,mpeg,mpga', 'max:10240'],
+            'sfx_participants_file_url' => ['nullable', 'string', 'max:500', $this->audioUrlRule($request, 'sfx_participants_file')],
+            'sfx_giftees_file' => ['nullable', 'file', 'mimes:mp3,ogg,wav,m4a,mpeg,mpga', 'max:10240'],
+            'sfx_giftees_file_url' => ['nullable', 'string', 'max:500', $this->audioUrlRule($request, 'sfx_giftees_file')],
         ];
 
         if ($isUpdate) {
             $rules['remove_bkgsong'] = ['sometimes', 'boolean'];
+            $rules['remove_sfx_participants'] = ['sometimes', 'boolean'];
+            $rules['remove_sfx_giftees'] = ['sometimes', 'boolean'];
         }
 
         return $request->validate($rules);
     }
 
-    private function storeAudioFile(Event $event, Presentation $presentation, UploadedFile $file): string
-    {
+    private function storeAudioFile(
+        Event $event,
+        Presentation $presentation,
+        UploadedFile $file,
+        string $prefix = 'bkgsong',
+    ): string {
         $origExt = strtolower((string) $file->getClientOriginalExtension());
         $guessedExt = strtolower((string) $file->extension());
 
         $ext = $this->resolveAudioExtension($origExt, $guessedExt);
-        $filename = "bkgsong_{$event->event_id}_{$presentation->present_id}_".time().'_'.bin2hex(random_bytes(3)).".{$ext}";
+        $filename = "{$prefix}_{$event->event_id}_{$presentation->present_id}_".time().'_'.bin2hex(random_bytes(3)).".{$ext}";
 
         Storage::disk('public')->putFileAs('events', $file, $filename);
 

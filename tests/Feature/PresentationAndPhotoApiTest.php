@@ -304,4 +304,105 @@ class PresentationAndPhotoApiTest extends TestCase
         Storage::disk('public')->assertMissing($secondAudioFile);
         $this->assertDatabaseMissing('presentations', ['present_id' => $presentId]);
     }
+
+    public function test_presentation_sound_effects_upload_validate_replace_remove_and_cleanup(): void
+    {
+        Storage::fake('public');
+
+        $event = $this->createEvent();
+        $token = $this->loginAdmin($event);
+
+        // Invalid MIME for SFX rejected with 422
+        $this->withToken($token)
+            ->post("/api/events/{$event->event_id}/admin/presentations", [
+                'reveal_order' => 0,
+                'reveal_mode' => 0,
+                'reveal_type' => 0,
+                'trans_duration_participants' => 500,
+                'trans_duration_giftees' => 1500,
+                'sfx_participants_file' => UploadedFile::fake()->createWithContent('bad-a.txt', 'nope'),
+                'sfx_giftees_file' => UploadedFile::fake()->createWithContent('bad-b.txt', 'nope'),
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['sfx_participants_file', 'sfx_giftees_file']);
+
+        // Upload both Slide A and Slide B SFX on create
+        $createRes = $this->withToken($token)
+            ->post("/api/events/{$event->event_id}/admin/presentations", [
+                'reveal_order' => 0,
+                'reveal_mode' => 1,
+                'reveal_type' => 0,
+                'trans_duration_participants' => 700,
+                'trans_duration_giftees' => 1800,
+                'bkgsong_file' => $this->fakeWav('bgm.wav'),
+                'sfx_participants_file' => $this->fakeWav('slide-a.wav'),
+                'sfx_giftees_file' => $this->fakeWav('slide-b.wav'),
+            ])
+            ->assertCreated();
+
+        $presentId = (int) $createRes->json('presentation.present_id');
+        $bgmUrl = (string) $createRes->json('presentation.bkgsong_file_url');
+        $sfxAUrl = (string) $createRes->json('presentation.sfx_participants_file_url');
+        $sfxBUrl = (string) $createRes->json('presentation.sfx_giftees_file_url');
+
+        $this->assertStringStartsWith('/api/events/files/sfx_part_', $sfxAUrl);
+        $this->assertStringStartsWith('/api/events/files/sfx_giftee_', $sfxBUrl);
+
+        $bgmFile = 'events/'.basename($bgmUrl);
+        $sfxAFile = 'events/'.basename($sfxAUrl);
+        $sfxBFile = 'events/'.basename($sfxBUrl);
+
+        Storage::disk('public')->assertExists($bgmFile);
+        Storage::disk('public')->assertExists($sfxAFile);
+        Storage::disk('public')->assertExists($sfxBFile);
+
+        // Both SFX files serve with audio Content-Type and Accept-Ranges: bytes
+        foreach ([$sfxAUrl, $sfxBUrl] as $url) {
+            $serve = $this->get($url)->assertOk();
+            $this->assertStringStartsWith('audio/', (string) $serve->headers->get('Content-Type'));
+            $this->assertSame('bytes', $serve->headers->get('Accept-Ranges'));
+        }
+
+        // Remove Slide A SFX and switch Slide B SFX to external URL
+        $extSfxB = 'https://cdn.example.com/reveal-fanfare.mp3';
+        $this->withToken($token)
+            ->post("/api/events/{$event->event_id}/admin/presentations/{$presentId}", [
+                'reveal_order' => 0,
+                'reveal_mode' => 1,
+                'reveal_type' => 0,
+                'trans_duration_participants' => 700,
+                'trans_duration_giftees' => 1800,
+                'remove_sfx_participants' => '1',
+                'sfx_giftees_file_url' => $extSfxB,
+            ])
+            ->assertOk()
+            ->assertJsonPath('presentation.sfx_participants_file_url', null)
+            ->assertJsonPath('presentation.sfx_giftees_file_url', $extSfxB);
+
+        Storage::disk('public')->assertMissing($sfxAFile);
+        Storage::disk('public')->assertMissing($sfxBFile);
+        Storage::disk('public')->assertExists($bgmFile);
+
+        // Upload new local SFX B and verify delete removes both remaining local files
+        $reuploadRes = $this->withToken($token)
+            ->post("/api/events/{$event->event_id}/admin/presentations/{$presentId}", [
+                'reveal_order' => 0,
+                'reveal_mode' => 1,
+                'reveal_type' => 0,
+                'trans_duration_participants' => 700,
+                'trans_duration_giftees' => 1800,
+                'sfx_giftees_file' => $this->fakeWav('slide-b-2.wav'),
+            ])
+            ->assertOk();
+
+        $sfxB2File = 'events/'.basename((string) $reuploadRes->json('presentation.sfx_giftees_file_url'));
+        Storage::disk('public')->assertExists($sfxB2File);
+
+        $this->withToken($token)
+            ->deleteJson("/api/events/{$event->event_id}/admin/presentations/{$presentId}")
+            ->assertOk();
+
+        Storage::disk('public')->assertMissing($bgmFile);
+        Storage::disk('public')->assertMissing($sfxB2File);
+    }
 }

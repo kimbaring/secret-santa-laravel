@@ -21,6 +21,8 @@ class Presentation extends Model
         'trans_duration_participants',
         'trans_duration_giftees',
         'bkgsong_file_url',
+        'sfx_participants_file_url',
+        'sfx_giftees_file_url',
     ];
 
     protected function casts(): array
@@ -64,7 +66,9 @@ class Presentation extends Model
      *     reveal_type: int,
      *     trans_duration_participants: int,
      *     trans_duration_giftees: int,
-     *     bkgsong_file_url: ?string
+     *     bkgsong_file_url: ?string,
+     *     sfx_participants_file_url: ?string,
+     *     sfx_giftees_file_url: ?string
      * }
      */
     public function toApiArray(): array
@@ -78,6 +82,8 @@ class Presentation extends Model
             'trans_duration_participants' => (int) $this->trans_duration_participants,
             'trans_duration_giftees' => (int) $this->trans_duration_giftees,
             'bkgsong_file_url' => self::normalizeAudioUrl($this->bkgsong_file_url),
+            'sfx_participants_file_url' => self::normalizeAudioUrl($this->sfx_participants_file_url),
+            'sfx_giftees_file_url' => self::normalizeAudioUrl($this->sfx_giftees_file_url),
         ];
     }
 }
