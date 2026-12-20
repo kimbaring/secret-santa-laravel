@@ -243,18 +243,15 @@ class EventAdminController extends Controller
         }
 
         // Delete existing file referenced by the DB column (even if extension changed)
-        $oldPath = (string) (parse_url((string) $event->{$column}, PHP_URL_PATH) ?: '');
-        if (str_starts_with($oldPath, '/storage/')) {
-            $relativeOld = substr($oldPath, strlen('/storage/'));
-            if ($relativeOld !== '' && Storage::disk('public')->exists($relativeOld)) {
-                Storage::disk('public')->delete($relativeOld);
-            }
+        $relativeOld = $this->extractOldStoragePath($event->{$column});
+        if ($relativeOld !== null && Storage::disk('public')->exists($relativeOld)) {
+            Storage::disk('public')->delete($relativeOld);
         }
 
         $filename = "{$type}_{$event->event_id}.{$ext}";
         Storage::disk('public')->putFileAs('events', $file, $filename);
 
-        $publicUrl = "/storage/events/{$filename}";
+        $publicUrl = "/api/events/files/{$filename}";
         $event->{$column} = $publicUrl;
         $event->save();
 
@@ -266,6 +263,34 @@ class EventAdminController extends Controller
             ],
             $this->formatDashboardPayload($event),
         ));
+    }
+
+    private function extractOldStoragePath(?string $url): ?string
+    {
+        $oldPath = (string) (parse_url((string) ($url ?? ''), PHP_URL_PATH) ?: '');
+        if ($oldPath === '') {
+            return null;
+        }
+
+        if (str_starts_with($oldPath, '/storage/')) {
+            $relative = substr($oldPath, strlen('/storage/'));
+
+            return $relative !== '' ? $relative : null;
+        }
+
+        foreach (['/api/events/files/', '/events/files/'] as $prefix) {
+            if (str_starts_with($oldPath, $prefix)) {
+                $file = ltrim(substr($oldPath, strlen($prefix)), '/');
+                if (str_starts_with($file, 'events/')) {
+                    $file = substr($file, strlen('events/'));
+                }
+                if ($file !== '' && preg_match('/^[A-Za-z0-9._-]+\.(jpg|jpeg|png|webp)$/i', $file)) {
+                    return "events/{$file}";
+                }
+            }
+        }
+
+        return null;
     }
 
     private function findEvent(string $eventId): ?Event
@@ -320,8 +345,8 @@ class EventAdminController extends Controller
                 'event_id' => (int) $event->event_id,
                 'label' => $event->label,
                 'description' => $event->description,
-                'icon_file_url' => (string) ($event->icon_file_url ?? ''),
-                'bkg_file_url' => (string) ($event->bkg_file_url ?? ''),
+                'icon_file_url' => Event::normalizeBrandingUrl($event->icon_file_url),
+                'bkg_file_url' => Event::normalizeBrandingUrl($event->bkg_file_url),
                 'locked' => (int) $event->locked,
                 'closed' => (int) $event->closed,
                 'show_giftee_nickname' => (int) $event->show_giftee_nickname,

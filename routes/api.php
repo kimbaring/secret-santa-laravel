@@ -4,6 +4,9 @@ use App\Http\Controllers\EventAdminController;
 use App\Http\Controllers\EventPublicController;
 use Illuminate\Support\Facades\Route;
 
+Route::get('events/files/{filePath}', [EventPublicController::class, 'serveFile'])
+    ->where('filePath', '.+');
+
 Route::prefix('events/{event_id}')->group(function () {
     Route::get('/', [EventPublicController::class, 'show']);
     Route::post('/join', [EventPublicController::class, 'join']);

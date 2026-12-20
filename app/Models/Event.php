@@ -41,4 +41,18 @@ class Event extends Model
     {
         return $this->hasMany(Participant::class, 'event_id', 'event_id');
     }
+
+    public static function normalizeBrandingUrl(?string $url): string
+    {
+        $trimmed = trim((string) ($url ?? ''));
+        if ($trimmed === '') {
+            return '';
+        }
+
+        if (preg_match('#^/storage/events/([A-Za-z0-9._-]+\.(?:jpg|jpeg|png|webp))$#i', $trimmed, $matches)) {
+            return '/api/events/files/'.$matches[1];
+        }
+
+        return $trimmed;
+    }
 }

@@ -9,6 +9,8 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\Response;
 
 class EventPublicController extends Controller
 {
@@ -34,8 +36,8 @@ class EventPublicController extends Controller
                 'event_id' => (int) $event->event_id,
                 'label' => $event->label,
                 'description' => $event->description,
-                'icon_file_url' => (string) ($event->icon_file_url ?? ''),
-                'bkg_file_url' => (string) ($event->bkg_file_url ?? ''),
+                'icon_file_url' => Event::normalizeBrandingUrl($event->icon_file_url),
+                'bkg_file_url' => Event::normalizeBrandingUrl($event->bkg_file_url),
                 'locked' => (int) $event->locked,
                 'closed' => (int) $event->closed,
                 'show_giftee_nickname' => (int) $event->show_giftee_nickname,
@@ -269,6 +271,40 @@ class EventPublicController extends Controller
         }
 
         return null;
+    }
+
+    public function serveFile(string $filePath): Response
+    {
+        if (str_contains($filePath, '..') || str_contains($filePath, '\\') || str_contains($filePath, "\0")) {
+            return response()->json(['message' => 'File not found.'], 404);
+        }
+
+        $normalized = ltrim($filePath, '/');
+        if (str_starts_with($normalized, 'events/')) {
+            $normalized = substr($normalized, strlen('events/'));
+        }
+
+        if (! preg_match('/^[A-Za-z0-9._-]+\.(jpg|jpeg|png|webp)$/i', $normalized, $matches)) {
+            return response()->json(['message' => 'File not found.'], 404);
+        }
+
+        $relativePath = "events/{$normalized}";
+        if (! Storage::disk('public')->exists($relativePath)) {
+            return response()->json(['message' => 'File not found.'], 404);
+        }
+
+        $ext = strtolower($matches[1]);
+        $fallbackMime = match ($ext) {
+            'jpg', 'jpeg' => 'image/jpeg',
+            'png' => 'image/png',
+            'webp' => 'image/webp',
+        };
+        $contentType = Storage::disk('public')->mimeType($relativePath) ?: $fallbackMime;
+
+        return Storage::disk('public')->response($relativePath, null, [
+            'Content-Type' => $contentType,
+            'Cache-Control' => 'public, max-age=86400',
+        ]);
     }
 
     private function findEvent(string $eventId): ?Event

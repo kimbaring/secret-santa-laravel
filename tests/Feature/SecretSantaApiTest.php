@@ -403,8 +403,8 @@ class SecretSantaApiTest extends TestCase
             ->assertOk();
 
         $expectedPng = "events/icon_{$event->event_id}.png";
-        $pngRes->assertJsonPath('url', "/storage/{$expectedPng}");
-        $pngRes->assertJsonPath('event.icon_file_url', "/storage/{$expectedPng}");
+        $pngRes->assertJsonPath('url', "/api/events/files/icon_{$event->event_id}.png");
+        $pngRes->assertJsonPath('event.icon_file_url', "/api/events/files/icon_{$event->event_id}.png");
         Storage::disk('public')->assertExists($expectedPng);
 
         // Replace icon with WEBP -> old PNG must be deleted
@@ -416,7 +416,7 @@ class SecretSantaApiTest extends TestCase
             ->assertOk();
 
         $expectedWebp = "events/icon_{$event->event_id}.webp";
-        $webpRes->assertJsonPath('url', "/storage/{$expectedWebp}");
+        $webpRes->assertJsonPath('url', "/api/events/files/icon_{$event->event_id}.webp");
         Storage::disk('public')->assertMissing($expectedPng);
         Storage::disk('public')->assertExists($expectedWebp);
 
@@ -429,8 +429,8 @@ class SecretSantaApiTest extends TestCase
             ->assertOk();
 
         $expectedJpg = "events/bkg_{$event->event_id}.jpg";
-        $jpgRes->assertJsonPath('url', "/storage/{$expectedJpg}");
-        $jpgRes->assertJsonPath('event.bkg_file_url', "/storage/{$expectedJpg}");
+        $jpgRes->assertJsonPath('url', "/api/events/files/bkg_{$event->event_id}.jpg");
+        $jpgRes->assertJsonPath('event.bkg_file_url', "/api/events/files/bkg_{$event->event_id}.jpg");
         Storage::disk('public')->assertExists($expectedJpg);
 
         // Replace background with PNG -> old JPG must be deleted
@@ -442,7 +442,7 @@ class SecretSantaApiTest extends TestCase
             ->assertOk();
 
         $expectedBkgPng = "events/bkg_{$event->event_id}.png";
-        $bkgPngRes->assertJsonPath('url', "/storage/{$expectedBkgPng}");
+        $bkgPngRes->assertJsonPath('url', "/api/events/files/bkg_{$event->event_id}.png");
         Storage::disk('public')->assertMissing($expectedJpg);
         Storage::disk('public')->assertExists($expectedBkgPng);
     }
@@ -717,5 +717,64 @@ class SecretSantaApiTest extends TestCase
             ->putJson("/api/events/{$event->event_id}/participants/{$carol->part_id}/password", [
                 'password' => 'carol-pw',
             ])->assertOk()->assertJsonPath('participant.has_password', true);
+    }
+
+    public function test_routes_also_work_without_api_prefix_for_subpath_alias_deployments(): void
+    {
+        $event = $this->createEvent();
+        Participant::create([
+            'event_id' => $event->event_id,
+            'nickname' => 'Alice',
+            'password' => null,
+            'wishlist' => 'Books',
+        ]);
+
+        $this->getJson("/events/{$event->event_id}")
+            ->assertOk()
+            ->assertJsonPath('event.event_id', $event->event_id)
+            ->assertJsonCount(1, 'participants');
+
+        $this->getJson('/events/99999')
+            ->assertNotFound()
+            ->assertJsonStructure(['message']);
+    }
+
+    public function test_raw_event_file_route_serves_images_and_blocks_traversal(): void
+    {
+        Storage::fake('public');
+
+        $event = $this->createEvent();
+        $token = $this->loginAdmin($event);
+
+        $rawPngBytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+        $this->withToken($token)
+            ->post("/api/events/{$event->event_id}/admin/upload", [
+                'type' => 'icon',
+                'file' => UploadedFile::fake()->createWithContent('icon.png', $rawPngBytes),
+            ])
+            ->assertOk()
+            ->assertJsonPath('url', "/api/events/files/icon_{$event->event_id}.png");
+
+        foreach ([
+            "/api/events/files/icon_{$event->event_id}.png",
+            "/events/files/icon_{$event->event_id}.png",
+            "/api/events/files/events/icon_{$event->event_id}.png",
+        ] as $fileUrl) {
+            $res = $this->get($fileUrl)->assertOk();
+            $this->assertStringStartsWith('image/png', (string) $res->headers->get('Content-Type'));
+            $this->assertSame($rawPngBytes, $res->streamedContent());
+        }
+
+        // Legacy /storage/events/... DB URL is normalized on public event endpoint
+        $event->update(['icon_file_url' => "/storage/events/icon_{$event->event_id}.png"]);
+        $this->getJson("/api/events/{$event->event_id}")
+            ->assertOk()
+            ->assertJsonPath('event.icon_file_url', "/api/events/files/icon_{$event->event_id}.png");
+
+        // Missing file, traversal, and disallowed extensions -> 404
+        $this->get('/api/events/files/missing_999.png')->assertNotFound();
+        $this->get('/api/events/files/../.env')->assertNotFound();
+        $this->get('/api/events/files/..%2F.env')->assertNotFound();
+        $this->get('/api/events/files/secret.php')->assertNotFound();
     }
 }

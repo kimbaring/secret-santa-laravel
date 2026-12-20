@@ -2,7 +2,7 @@
 
 return [
 
-    'paths' => ['api/*', 'storage/*'],
+    'paths' => ['api/*', 'events/*', 'storage/*'],
 
     'allowed_methods' => ['*'],
 
