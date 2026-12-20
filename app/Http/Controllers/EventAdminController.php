@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\Event;
 use App\Models\Participant;
+use App\Models\Presentation;
+use App\Support\EventStorage;
 use App\Support\ScopedToken;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -243,10 +245,7 @@ class EventAdminController extends Controller
         }
 
         // Delete existing file referenced by the DB column (even if extension changed)
-        $relativeOld = $this->extractOldStoragePath($event->{$column});
-        if ($relativeOld !== null && Storage::disk('public')->exists($relativeOld)) {
-            Storage::disk('public')->delete($relativeOld);
-        }
+        EventStorage::deleteLocalEventFile($event->{$column}, EventStorage::IMAGE_EXTENSIONS);
 
         $filename = "{$type}_{$event->event_id}.{$ext}";
         Storage::disk('public')->putFileAs('events', $file, $filename);
@@ -265,32 +264,96 @@ class EventAdminController extends Controller
         ));
     }
 
-    private function extractOldStoragePath(?string $url): ?string
+    public function uploadParticipantPhoto(Request $request, string $event_id, string $part_id): JsonResponse
     {
-        $oldPath = (string) (parse_url((string) ($url ?? ''), PHP_URL_PATH) ?: '');
-        if ($oldPath === '') {
+        $event = $this->findEvent($event_id);
+        if (! $event) {
+            return response()->json(['message' => 'Event not found.'], 404);
+        }
+
+        if ($authError = $this->authorizeAdmin($request, $event)) {
+            return $authError;
+        }
+
+        $participant = $this->findParticipant($event, $part_id);
+        if (! $participant) {
+            return response()->json(['message' => 'Participant not found.'], 404);
+        }
+
+        $request->validate([
+            'photo' => ['required', 'file', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+        ]);
+
+        $file = $request->file('photo');
+        $origExt = strtolower((string) $file->getClientOriginalExtension());
+        $guessedExt = strtolower((string) $file->extension());
+        $allowedExts = EventStorage::IMAGE_EXTENSIONS;
+
+        if (in_array($guessedExt, ['jpg', 'jpeg'], true) && in_array($origExt, ['jpg', 'jpeg'], true)) {
+            $ext = $origExt;
+        } elseif (in_array($guessedExt, $allowedExts, true)) {
+            $ext = $guessedExt;
+        } else {
+            $ext = in_array($origExt, $allowedExts, true) ? $origExt : 'png';
+        }
+
+        EventStorage::deleteLocalEventFile($participant->photo_file_url, EventStorage::IMAGE_EXTENSIONS);
+
+        $filename = "part_{$event->event_id}_{$participant->part_id}_".time().'_'.bin2hex(random_bytes(3)).".{$ext}";
+        Storage::disk('public')->putFileAs('events', $file, $filename);
+
+        $publicUrl = "/api/events/files/{$filename}";
+        $participant->photo_file_url = $publicUrl;
+        $participant->save();
+
+        return response()->json(array_merge(
+            [
+                'message' => 'Participant photo uploaded.',
+                'photo_file_url' => $publicUrl,
+            ],
+            $this->formatDashboardPayload($event),
+        ));
+    }
+
+    public function deleteParticipantPhoto(Request $request, string $event_id, string $part_id): JsonResponse
+    {
+        $event = $this->findEvent($event_id);
+        if (! $event) {
+            return response()->json(['message' => 'Event not found.'], 404);
+        }
+
+        if ($authError = $this->authorizeAdmin($request, $event)) {
+            return $authError;
+        }
+
+        $participant = $this->findParticipant($event, $part_id);
+        if (! $participant) {
+            return response()->json(['message' => 'Participant not found.'], 404);
+        }
+
+        EventStorage::deleteLocalEventFile($participant->photo_file_url, EventStorage::IMAGE_EXTENSIONS);
+
+        $participant->photo_file_url = null;
+        $participant->save();
+
+        return response()->json(array_merge(
+            [
+                'message' => 'Participant photo removed.',
+                'photo_file_url' => null,
+            ],
+            $this->formatDashboardPayload($event),
+        ));
+    }
+
+    private function findParticipant(Event $event, string $partId): ?Participant
+    {
+        if (! ctype_digit($partId)) {
             return null;
         }
 
-        if (str_starts_with($oldPath, '/storage/')) {
-            $relative = substr($oldPath, strlen('/storage/'));
-
-            return $relative !== '' ? $relative : null;
-        }
-
-        foreach (['/api/events/files/', '/events/files/'] as $prefix) {
-            if (str_starts_with($oldPath, $prefix)) {
-                $file = ltrim(substr($oldPath, strlen($prefix)), '/');
-                if (str_starts_with($file, 'events/')) {
-                    $file = substr($file, strlen('events/'));
-                }
-                if ($file !== '' && preg_match('/^[A-Za-z0-9._-]+\.(jpg|jpeg|png|webp)$/i', $file)) {
-                    return "events/{$file}";
-                }
-            }
-        }
-
-        return null;
+        return Participant::where('event_id', $event->event_id)
+            ->where('part_id', (int) $partId)
+            ->first();
     }
 
     private function findEvent(string $eventId): ?Event
@@ -334,10 +397,17 @@ class EventAdminController extends Controller
                 'part_id' => (int) $p->part_id,
                 'nickname' => $p->nickname,
                 'wishlist' => $p->wishlist,
+                'photo_file_url' => Participant::normalizePhotoUrl($p->photo_file_url),
                 'has_password' => $p->hasPassword(),
                 'giftee' => $p->giftee !== null ? (int) $p->giftee : null,
                 'giftee_nickname' => $p->gifteeParticipant?->nickname,
             ])
+            ->values();
+
+        $presentations = Presentation::where('event_id', $event->event_id)
+            ->orderBy('present_id')
+            ->get()
+            ->map(fn (Presentation $presentation) => $presentation->toApiArray())
             ->values();
 
         return [
@@ -352,6 +422,7 @@ class EventAdminController extends Controller
                 'show_giftee_nickname' => (int) $event->show_giftee_nickname,
             ],
             'participants' => $participants,
+            'presentations' => $presentations,
         ];
     }
 }

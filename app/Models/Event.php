@@ -42,6 +42,11 @@ class Event extends Model
         return $this->hasMany(Participant::class, 'event_id', 'event_id');
     }
 
+    public function presentations(): HasMany
+    {
+        return $this->hasMany(Presentation::class, 'event_id', 'event_id');
+    }
+
     public static function normalizeBrandingUrl(?string $url): string
     {
         $trimmed = trim((string) ($url ?? ''));

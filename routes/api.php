@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\EventAdminController;
 use App\Http\Controllers\EventPublicController;
+use App\Http\Controllers\PresentationAdminController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('events/files/{filePath}', [EventPublicController::class, 'serveFile'])
@@ -22,5 +23,14 @@ Route::prefix('events/{event_id}')->group(function () {
         Route::patch('/giftee-nickname-visibility', [EventAdminController::class, 'toggleShowGifteeNickname']);
         Route::post('/close', [EventAdminController::class, 'closeEvent']);
         Route::post('/upload', [EventAdminController::class, 'uploadBranding']);
+
+        Route::post('/participants/{part_id}/photo', [EventAdminController::class, 'uploadParticipantPhoto']);
+        Route::delete('/participants/{part_id}/photo', [EventAdminController::class, 'deleteParticipantPhoto']);
+
+        Route::get('/presentations', [PresentationAdminController::class, 'index']);
+        Route::post('/presentations', [PresentationAdminController::class, 'store']);
+        Route::get('/presentations/{present_id}', [PresentationAdminController::class, 'show']);
+        Route::match(['put', 'post'], '/presentations/{present_id}', [PresentationAdminController::class, 'update']);
+        Route::delete('/presentations/{present_id}', [PresentationAdminController::class, 'destroy']);
     });
 });

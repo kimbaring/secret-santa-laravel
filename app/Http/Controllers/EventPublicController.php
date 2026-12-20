@@ -284,7 +284,7 @@ class EventPublicController extends Controller
             $normalized = substr($normalized, strlen('events/'));
         }
 
-        if (! preg_match('/^[A-Za-z0-9._-]+\.(jpg|jpeg|png|webp)$/i', $normalized, $matches)) {
+        if (! preg_match('/^[A-Za-z0-9._-]+\.(jpg|jpeg|png|webp|mp3|ogg|wav|m4a)$/i', $normalized, $matches)) {
             return response()->json(['message' => 'File not found.'], 404);
         }
 
@@ -294,12 +294,25 @@ class EventPublicController extends Controller
         }
 
         $ext = strtolower($matches[1]);
+        $isAudio = in_array($ext, ['mp3', 'ogg', 'wav', 'm4a'], true);
         $fallbackMime = match ($ext) {
             'jpg', 'jpeg' => 'image/jpeg',
             'png' => 'image/png',
             'webp' => 'image/webp',
+            'mp3' => 'audio/mpeg',
+            'ogg' => 'audio/ogg',
+            'wav' => 'audio/wav',
+            'm4a' => 'audio/mp4',
         };
         $contentType = Storage::disk('public')->mimeType($relativePath) ?: $fallbackMime;
+
+        if ($isAudio) {
+            return response()->file(Storage::disk('public')->path($relativePath), [
+                'Content-Type' => $contentType,
+                'Cache-Control' => 'public, max-age=86400',
+                'Accept-Ranges' => 'bytes',
+            ]);
+        }
 
         return Storage::disk('public')->response($relativePath, null, [
             'Content-Type' => $contentType,

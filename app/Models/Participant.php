@@ -20,6 +20,7 @@ class Participant extends Model
         'password',
         'giftee',
         'wishlist',
+        'photo_file_url',
     ];
 
     protected $hidden = [
@@ -47,5 +48,19 @@ class Participant extends Model
     public function gifteeParticipant(): BelongsTo
     {
         return $this->belongsTo(Participant::class, 'giftee', 'part_id');
+    }
+
+    public static function normalizePhotoUrl(?string $url): ?string
+    {
+        $trimmed = trim((string) ($url ?? ''));
+        if ($trimmed === '') {
+            return null;
+        }
+
+        if (preg_match('#^/storage/events/([A-Za-z0-9._-]+\.(?:jpg|jpeg|png|webp))$#i', $trimmed, $matches)) {
+            return '/api/events/files/'.$matches[1];
+        }
+
+        return $trimmed;
     }
 }
