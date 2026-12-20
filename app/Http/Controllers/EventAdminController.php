@@ -139,6 +139,31 @@ class EventAdminController extends Controller
         return response()->json($this->formatDashboardPayload($event));
     }
 
+    public function toggleShowGifteeInfo(Request $request, string $event_id): JsonResponse
+    {
+        $event = $this->findEvent($event_id);
+        if (! $event) {
+            return response()->json(['message' => 'Event not found.'], 404);
+        }
+
+        if ($authError = $this->authorizeAdmin($request, $event)) {
+            return $authError;
+        }
+
+        if ($request->exists('show_giftee_info')) {
+            $request->validate([
+                'show_giftee_info' => ['required', 'boolean'],
+            ]);
+            $event->show_giftee_info = $request->boolean('show_giftee_info') ? 1 : 0;
+        } else {
+            $event->show_giftee_info = ((int) $event->show_giftee_info === 1) ? 0 : 1;
+        }
+
+        $event->save();
+
+        return response()->json($this->formatDashboardPayload($event));
+    }
+
     public function toggleShowGifteeNickname(Request $request, string $event_id): JsonResponse
     {
         $event = $this->findEvent($event_id);
@@ -419,6 +444,7 @@ class EventAdminController extends Controller
                 'bkg_file_url' => Event::normalizeBrandingUrl($event->bkg_file_url),
                 'locked' => (int) $event->locked,
                 'closed' => (int) $event->closed,
+                'show_giftee_info' => (int) $event->show_giftee_info,
                 'show_giftee_nickname' => (int) $event->show_giftee_nickname,
             ],
             'participants' => $participants,

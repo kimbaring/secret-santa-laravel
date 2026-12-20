@@ -40,6 +40,7 @@ class EventPublicController extends Controller
                 'bkg_file_url' => Event::normalizeBrandingUrl($event->bkg_file_url),
                 'locked' => (int) $event->locked,
                 'closed' => (int) $event->closed,
+                'show_giftee_info' => (int) $event->show_giftee_info,
                 'show_giftee_nickname' => (int) $event->show_giftee_nickname,
             ],
             'participants' => $participants,
@@ -133,7 +134,7 @@ class EventPublicController extends Controller
         $token = ScopedToken::issueParticipantToken($participant);
 
         $gifteePayload = null;
-        if ((int) $event->closed === 1 && $participant->giftee !== null) {
+        if ((int) $event->show_giftee_info === 1 && $participant->giftee !== null) {
             $giftee = Participant::where('event_id', $event->event_id)
                 ->where('part_id', $participant->giftee)
                 ->first();
@@ -152,6 +153,7 @@ class EventPublicController extends Controller
         return response()->json([
             'access_token' => $token,
             'event_closed' => (int) $event->closed,
+            'show_giftee_info' => (int) $event->show_giftee_info,
             'show_giftee_nickname' => (int) $event->show_giftee_nickname,
             'participant' => [
                 'part_id' => (int) $participant->part_id,

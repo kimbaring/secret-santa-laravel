@@ -20,6 +20,7 @@ class Event extends Model
         'bkg_file_url',
         'locked',
         'closed',
+        'show_giftee_info',
         'show_giftee_nickname',
         'description',
     ];
@@ -33,6 +34,7 @@ class Event extends Model
         return [
             'locked' => 'integer',
             'closed' => 'integer',
+            'show_giftee_info' => 'integer',
             'show_giftee_nickname' => 'integer',
         ];
     }

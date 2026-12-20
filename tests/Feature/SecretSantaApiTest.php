@@ -184,13 +184,23 @@ class SecretSantaApiTest extends TestCase
         $bobAccess->assertJsonPath('participant.nickname', 'Bob');
         $bobAccess->assertJsonPath('giftee', null);
 
-        // When event is closed, ONLY giftee part_id and wishlist are revealed (NO nickname)
+        // Closing the event alone does NOT reveal giftee when show_giftee_info = 0
         $event->update(['closed' => 1]);
+        $closedHiddenAccess = $this->postJson("/api/events/{$event->event_id}/participants/{$alice->part_id}/access", [
+            'password' => 'alice-pass',
+        ])->assertOk();
+        $closedHiddenAccess->assertJsonPath('event_closed', 1);
+        $closedHiddenAccess->assertJsonPath('show_giftee_info', 0);
+        $closedHiddenAccess->assertJsonPath('giftee', null);
+
+        // When show_giftee_info = 1, ONLY giftee part_id and wishlist are revealed (NO nickname)
+        $event->update(['show_giftee_info' => 1]);
         $closedAccess = $this->postJson("/api/events/{$event->event_id}/participants/{$alice->part_id}/access", [
             'password' => 'alice-pass',
         ])->assertOk();
 
         $closedAccess->assertJsonPath('event_closed', 1);
+        $closedAccess->assertJsonPath('show_giftee_info', 1);
         $closedAccess->assertJsonPath('giftee.part_id', $bob->part_id);
         $closedAccess->assertJsonPath('giftee.wishlist', 'Bob wishes');
         $this->assertSame(['part_id', 'wishlist'], array_keys($closedAccess->json('giftee')));
@@ -536,18 +546,35 @@ class SecretSantaApiTest extends TestCase
             ->assertJsonPath('show_giftee_nickname', 1)
             ->assertJsonPath('giftee', null);
 
-        // Close event with show_giftee_nickname = 1 -> nickname IS included
+        // Close event with show_giftee_nickname = 1 but show_giftee_info = 0 -> giftee still null
         $this->withToken($token)
             ->postJson("/api/events/{$event->event_id}/admin/close", ['closed' => 1])
             ->assertOk()
             ->assertJsonPath('event.closed', 1)
+            ->assertJsonPath('event.show_giftee_info', 0)
             ->assertJsonPath('event.show_giftee_nickname', 1);
+
+        $this->postJson("/api/events/{$event->event_id}/participants/{$alice->part_id}/access", [
+            'password' => 'alice-pw',
+        ])
+            ->assertOk()
+            ->assertJsonPath('event_closed', 1)
+            ->assertJsonPath('show_giftee_info', 0)
+            ->assertJsonPath('show_giftee_nickname', 1)
+            ->assertJsonPath('giftee', null);
+
+        // Enable show_giftee_info = 1 -> nickname IS included
+        $this->withToken($token)
+            ->patchJson("/api/events/{$event->event_id}/admin/giftee-info-visibility", [
+                'show_giftee_info' => 1,
+            ])->assertOk()->assertJsonPath('event.show_giftee_info', 1);
 
         $shownAccess = $this->postJson("/api/events/{$event->event_id}/participants/{$alice->part_id}/access", [
             'password' => 'alice-pw',
         ])->assertOk();
 
         $shownAccess->assertJsonPath('event_closed', 1);
+        $shownAccess->assertJsonPath('show_giftee_info', 1);
         $shownAccess->assertJsonPath('show_giftee_nickname', 1);
         $shownAccess->assertJsonPath('giftee.part_id', $bob->part_id);
         $shownAccess->assertJsonPath('giftee.wishlist', 'Bob wishes');
@@ -776,5 +803,109 @@ class SecretSantaApiTest extends TestCase
         $this->get('/api/events/files/../.env')->assertNotFound();
         $this->get('/api/events/files/..%2F.env')->assertNotFound();
         $this->get('/api/events/files/secret.php')->assertNotFound();
+    }
+
+    public function test_show_giftee_info_flag_controls_reveal_independently_of_closed(): void
+    {
+        $event = $this->createEvent();
+        $otherEvent = $this->createEvent(['label' => 'Other Event', 'password' => Hash::make('other-secret')]);
+        $alice = Participant::create([
+            'event_id' => $event->event_id,
+            'nickname' => 'Alice',
+            'password' => Hash::make('alice-pw'),
+            'wishlist' => 'Alice wishes',
+        ]);
+        $bob = Participant::create([
+            'event_id' => $event->event_id,
+            'nickname' => 'Bob',
+            'password' => null,
+            'wishlist' => 'Bob wishes',
+            'giftee' => $alice->part_id,
+        ]);
+        $alice->update(['giftee' => $bob->part_id]);
+
+        // Defaults to 0 on public endpoint
+        $this->getJson("/api/events/{$event->event_id}")
+            ->assertOk()
+            ->assertJsonPath('event.show_giftee_info', 0);
+
+        // Requires admin auth (401)
+        $this->patchJson("/api/events/{$event->event_id}/admin/giftee-info-visibility", [
+            'show_giftee_info' => 1,
+        ])->assertUnauthorized();
+
+        $token = $this->loginAdmin($event);
+
+        // Defaults to 0 on admin dashboard
+        $this->withToken($token)
+            ->getJson("/api/events/{$event->event_id}/admin/dashboard")
+            ->assertOk()
+            ->assertJsonPath('event.show_giftee_info', 0);
+
+        // Scoped per event (403)
+        $this->withToken($token)
+            ->patchJson("/api/events/{$otherEvent->event_id}/admin/giftee-info-visibility", [
+                'show_giftee_info' => 1,
+            ])->assertForbidden();
+
+        // Toggle on while event is still OPEN (closed = 0) -> reveals giftee
+        $this->withToken($token)
+            ->patchJson("/api/events/{$event->event_id}/admin/giftee-info-visibility", [
+                'show_giftee_info' => 1,
+            ])->assertOk()->assertJsonPath('event.show_giftee_info', 1);
+
+        $this->postJson("/api/events/{$event->event_id}/participants/{$alice->part_id}/access", [
+            'password' => 'alice-pw',
+        ])
+            ->assertOk()
+            ->assertJsonPath('event_closed', 0)
+            ->assertJsonPath('show_giftee_info', 1)
+            ->assertJsonPath('giftee.part_id', $bob->part_id)
+            ->assertJsonPath('giftee.wishlist', 'Bob wishes');
+
+        // Toggle back off while still open -> hides giftee again
+        $this->withToken($token)
+            ->patchJson("/api/events/{$event->event_id}/admin/giftee-info-visibility", [
+                'show_giftee_info' => 0,
+            ])->assertOk()->assertJsonPath('event.show_giftee_info', 0);
+
+        $this->postJson("/api/events/{$event->event_id}/participants/{$alice->part_id}/access", [
+            'password' => 'alice-pw',
+        ])
+            ->assertOk()
+            ->assertJsonPath('show_giftee_info', 0)
+            ->assertJsonPath('giftee', null);
+
+        // Close event -> can still toggle show_giftee_info on and off
+        $this->withToken($token)
+            ->postJson("/api/events/{$event->event_id}/admin/close", ['closed' => 1])
+            ->assertOk()
+            ->assertJsonPath('event.closed', 1);
+
+        $this->withToken($token)
+            ->patchJson("/api/events/{$event->event_id}/admin/giftee-info-visibility", [
+                'show_giftee_info' => 1,
+            ])->assertOk()->assertJsonPath('event.show_giftee_info', 1);
+
+        $this->postJson("/api/events/{$event->event_id}/participants/{$alice->part_id}/access", [
+            'password' => 'alice-pw',
+        ])
+            ->assertOk()
+            ->assertJsonPath('event_closed', 1)
+            ->assertJsonPath('show_giftee_info', 1)
+            ->assertJsonPath('giftee.part_id', $bob->part_id);
+
+        $this->withToken($token)
+            ->patchJson("/api/events/{$event->event_id}/admin/giftee-info-visibility", [
+                'show_giftee_info' => 0,
+            ])->assertOk()->assertJsonPath('event.show_giftee_info', 0);
+
+        $this->postJson("/api/events/{$event->event_id}/participants/{$alice->part_id}/access", [
+            'password' => 'alice-pw',
+        ])
+            ->assertOk()
+            ->assertJsonPath('event_closed', 1)
+            ->assertJsonPath('show_giftee_info', 0)
+            ->assertJsonPath('giftee', null);
     }
 }

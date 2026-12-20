@@ -21,6 +21,7 @@ class DatabaseSeeder extends Seeder
                 'bkg_file_url' => '',
                 'locked' => 0,
                 'closed' => 0,
+                'show_giftee_info' => 0,
                 'show_giftee_nickname' => 0,
                 'description' => 'Welcome to our annual Secret Santa gift exchange! Join below and add a few gift ideas to your wishlist.',
             ],

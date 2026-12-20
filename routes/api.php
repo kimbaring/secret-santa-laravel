@@ -20,6 +20,7 @@ Route::prefix('events/{event_id}')->group(function () {
         Route::get('/dashboard', [EventAdminController::class, 'dashboard']);
         Route::post('/generate', [EventAdminController::class, 'generate']);
         Route::patch('/lock', [EventAdminController::class, 'toggleLock']);
+        Route::patch('/giftee-info-visibility', [EventAdminController::class, 'toggleShowGifteeInfo']);
         Route::patch('/giftee-nickname-visibility', [EventAdminController::class, 'toggleShowGifteeNickname']);
         Route::post('/close', [EventAdminController::class, 'closeEvent']);
         Route::post('/upload', [EventAdminController::class, 'uploadBranding']);
