@@ -57,7 +57,7 @@ class Participant extends Model
             return null;
         }
 
-        if (preg_match('#^/storage/events/([A-Za-z0-9._-]+\.(?:jpg|jpeg|png|webp))$#i', $trimmed, $matches)) {
+        if (preg_match('#^/storage/events/([A-Za-z0-9._-]+\.(?:jpg|jpeg|png|webp|avif))$#i', $trimmed, $matches)) {
             return '/api/events/files/'.$matches[1];
         }
 

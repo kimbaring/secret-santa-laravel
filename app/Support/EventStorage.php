@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Storage;
 class EventStorage
 {
     /** @var array<int, string> */
-    public const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp'];
+    public const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'avif'];
 
     /** @var array<int, string> */
     public const AUDIO_EXTENSIONS = ['mp3', 'ogg', 'wav', 'm4a'];

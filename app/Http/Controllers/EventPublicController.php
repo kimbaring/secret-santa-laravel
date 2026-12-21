@@ -286,7 +286,7 @@ class EventPublicController extends Controller
             $normalized = substr($normalized, strlen('events/'));
         }
 
-        if (! preg_match('/^[A-Za-z0-9._-]+\.(jpg|jpeg|png|webp|mp3|ogg|wav|m4a)$/i', $normalized, $matches)) {
+        if (! preg_match('/^[A-Za-z0-9._-]+\.(jpg|jpeg|png|webp|avif|mp3|ogg|wav|m4a)$/i', $normalized, $matches)) {
             return response()->json(['message' => 'File not found.'], 404);
         }
 
@@ -301,6 +301,7 @@ class EventPublicController extends Controller
             'jpg', 'jpeg' => 'image/jpeg',
             'png' => 'image/png',
             'webp' => 'image/webp',
+            'avif' => 'image/avif',
             'mp3' => 'audio/mpeg',
             'ogg' => 'audio/ogg',
             'wav' => 'audio/wav',

@@ -49,6 +49,13 @@ class PresentationAndPhotoApiTest extends TestCase
         return UploadedFile::fake()->createWithContent($name, $bytes);
     }
 
+    private function fakeAvif(string $name = 'avatar.avif'): UploadedFile
+    {
+        $bytes = pack('N', 28).'ftypavif'.pack('N', 0).'avifmif1miaf';
+
+        return UploadedFile::fake()->createWithContent($name, $bytes);
+    }
+
     private function fakeWav(string $name = 'jingle.wav'): UploadedFile
     {
         // Minimal valid RIFF/WAVE header (44 bytes)
@@ -138,6 +145,63 @@ class PresentationAndPhotoApiTest extends TestCase
             ->assertJsonPath('photo_file_url', null);
 
         Storage::disk('public')->assertMissing($secondFile);
+        $this->assertNull($alice->fresh()->photo_file_url);
+    }
+
+    public function test_admin_participant_photo_accepts_serves_replaces_and_deletes_avif(): void
+    {
+        Storage::fake('public');
+
+        $event = $this->createEvent();
+        $alice = Participant::create(['event_id' => $event->event_id, 'nickname' => 'Alice']);
+        $token = $this->loginAdmin($event);
+
+        // Upload AVIF
+        $uploadRes = $this->withToken($token)
+            ->post("/api/events/{$event->event_id}/admin/participants/{$alice->part_id}/photo", [
+                'photo' => $this->fakeAvif('alice.avif'),
+            ])->assertOk();
+
+        $avifUrl = (string) $uploadRes->json('photo_file_url');
+        $this->assertStringStartsWith('/api/events/files/part_', $avifUrl);
+        $this->assertStringEndsWith('.avif', $avifUrl);
+        $avifFile = 'events/'.basename($avifUrl);
+        Storage::disk('public')->assertExists($avifFile);
+
+        // Serve AVIF
+        $serveRes = $this->get($avifUrl)->assertOk();
+        $this->assertStringStartsWith('image/avif', (string) $serveRes->headers->get('Content-Type'));
+
+        // Replace AVIF with PNG -> deletes old AVIF
+        $pngRes = $this->withToken($token)
+            ->post("/api/events/{$event->event_id}/admin/participants/{$alice->part_id}/photo", [
+                'photo' => $this->fakePng('alice.png'),
+            ])->assertOk();
+
+        $pngUrl = (string) $pngRes->json('photo_file_url');
+        $pngFile = 'events/'.basename($pngUrl);
+        $this->assertStringEndsWith('.png', $pngUrl);
+        Storage::disk('public')->assertMissing($avifFile);
+        Storage::disk('public')->assertExists($pngFile);
+
+        // Replace PNG with second AVIF, then delete
+        $secondAvifRes = $this->withToken($token)
+            ->post("/api/events/{$event->event_id}/admin/participants/{$alice->part_id}/photo", [
+                'photo' => $this->fakeAvif('alice-2.avif'),
+            ])->assertOk();
+
+        $secondAvifUrl = (string) $secondAvifRes->json('photo_file_url');
+        $secondAvifFile = 'events/'.basename($secondAvifUrl);
+        $this->assertStringEndsWith('.avif', $secondAvifUrl);
+        Storage::disk('public')->assertMissing($pngFile);
+        Storage::disk('public')->assertExists($secondAvifFile);
+
+        $this->withToken($token)
+            ->deleteJson("/api/events/{$event->event_id}/admin/participants/{$alice->part_id}/photo")
+            ->assertOk()
+            ->assertJsonPath('photo_file_url', null);
+
+        Storage::disk('public')->assertMissing($secondAvifFile);
         $this->assertNull($alice->fresh()->photo_file_url);
     }
 

@@ -306,7 +306,7 @@ class EventAdminController extends Controller
         }
 
         $request->validate([
-            'photo' => ['required', 'file', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'photo' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,avif', 'max:5120'],
         ]);
 
         $file = $request->file('photo');
